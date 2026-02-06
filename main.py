@@ -156,7 +156,9 @@ def create_table(conn, df, table_name):
         'float64': 'REAL',
         'datetime64[ns]': 'TIMESTAMP',
         'object': 'TEXT',
-        'bool': 'INTEGER'
+        'bool': 'INTEGER',
+        'str': 'TEXT',
+        'string': 'TEXT'
     }
     
     # Prepare a string with column names and their types

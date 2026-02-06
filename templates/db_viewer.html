@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>데이터베이스 뷰어 - LinkedIn Job Scraper</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 15px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            overflow: hidden;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 30px;
+            text-align: center;
+        }
+
+        .header h1 {
+            font-size: 2.5em;
+            margin-bottom: 10px;
+        }
+
+        .header p {
+            font-size: 1.1em;
+            opacity: 0.9;
+        }
+
+        .nav-links {
+            background: #f8f9fa;
+            padding: 15px 30px;
+            border-bottom: 2px solid #e9ecef;
+        }
+
+        .nav-links a {
+            color: #667eea;
+            text-decoration: none;
+            font-weight: 600;
+            padding: 10px 20px;
+            border-radius: 5px;
+            transition: all 0.3s;
+        }
+
+        .nav-links a:hover {
+            background: #667eea;
+            color: white;
+        }
+
+        .stats-container {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            padding: 30px;
+            background: #f8f9fa;
+        }
+
+        .stat-card {
+            background: white;
+            padding: 25px;
+            border-radius: 10px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+            text-align: center;
+            transition: transform 0.3s;
+            border-left: 5px solid;
+        }
+
+        .stat-card:hover {
+            transform: translateY(-5px);
+        }
+
+        .stat-card.total { border-color: #667eea; }
+        .stat-card.applied { border-color: #4CAF50; }
+        .stat-card.rejected { border-color: #f44336; }
+        .stat-card.interview { border-color: #FF9800; }
+        .stat-card.hidden { border-color: #9E9E9E; }
+        .stat-card.pending { border-color: #2196F3; }
+
+        .stat-number {
+            font-size: 2.5em;
+            font-weight: bold;
+            margin-bottom: 10px;
+        }
+
+        .stat-card.total .stat-number { color: #667eea; }
+        .stat-card.applied .stat-number { color: #4CAF50; }
+        .stat-card.rejected .stat-number { color: #f44336; }
+        .stat-card.interview .stat-number { color: #FF9800; }
+        .stat-card.hidden .stat-number { color: #9E9E9E; }
+        .stat-card.pending .stat-number { color: #2196F3; }
+
+        .stat-label {
+            font-size: 1.1em;
+            color: #666;
+            font-weight: 600;
+        }
+
+        .controls {
+            padding: 30px;
+            background: white;
+            border-bottom: 2px solid #e9ecef;
+        }
+
+        .control-row {
+            display: flex;
+            gap: 15px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+
+        .search-box {
+            flex: 1;
+            min-width: 250px;
+        }
+
+        .search-box input {
+            width: 100%;
+            padding: 12px 20px;
+            border: 2px solid #e9ecef;
+            border-radius: 8px;
+            font-size: 1em;
+            transition: all 0.3s;
+        }
+
+        .search-box input:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 0 3px rgba(102,126,234,0.1);
+        }
+
+        .filter-buttons {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .filter-btn {
+            padding: 12px 24px;
+            border: 2px solid #e9ecef;
+            background: white;
+            color: #666;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: all 0.3s;
+        }
+
+        .filter-btn:hover {
+            border-color: #667eea;
+            color: #667eea;
+        }
+
+        .filter-btn.active {
+            background: #667eea;
+            color: white;
+            border-color: #667eea;
+        }
+
+        .table-container {
+            padding: 30px;
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            background: white;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+            border-radius: 10px;
+            overflow: hidden;
+        }
+
+        thead {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+
+        th {
+            padding: 15px;
+            text-align: left;
+            font-weight: 600;
+            text-transform: uppercase;
+            font-size: 0.9em;
+            letter-spacing: 0.5px;
+        }
+
+        td {
+            padding: 15px;
+            border-bottom: 1px solid #e9ecef;
+        }
+
+        tbody tr {
+            transition: background 0.3s;
+        }
+
+        tbody tr:hover {
+            background: #f8f9fa;
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 5px 12px;
+            border-radius: 20px;
+            font-size: 0.85em;
+            font-weight: 600;
+        }
+
+        .status-applied {
+            background: #c7f3ff;
+            color: #0277bd;
+        }
+
+        .status-rejected {
+            background: #ffc7c7;
+            color: #c62828;
+        }
+
+        .status-interview {
+            background: #c7ffc7;
+            color: #2e7d32;
+        }
+
+        .status-hidden {
+            background: #e0e0e0;
+            color: #616161;
+        }
+
+        .status-pending {
+            background: #fff3cd;
+            color: #856404;
+        }
+
+        .job-link {
+            color: #667eea;
+            text-decoration: none;
+            font-weight: 600;
+            transition: color 0.3s;
+        }
+
+        .job-link:hover {
+            color: #764ba2;
+            text-decoration: underline;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 50px;
+            font-size: 1.2em;
+            color: #666;
+        }
+
+        .no-results {
+            text-align: center;
+            padding: 50px;
+            color: #999;
+            font-size: 1.1em;
+        }
+
+        .column-info {
+            padding: 30px;
+            background: #f8f9fa;
+            border-top: 2px solid #e9ecef;
+        }
+
+        .column-info h3 {
+            color: #667eea;
+            margin-bottom: 15px;
+        }
+
+        .column-list {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+            gap: 10px;
+        }
+
+        .column-item {
+            background: white;
+            padding: 10px 15px;
+            border-radius: 5px;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9em;
+            border-left: 3px solid #667eea;
+        }
+
+        .refresh-btn {
+            padding: 12px 24px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: all 0.3s;
+        }
+
+        .refresh-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102,126,234,0.4);
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>📊 데이터베이스 뷰어</h1>
+            <p>LinkedIn Job Scraper Database Viewer</p>
+        </div>
+
+        <div class="nav-links">
+            <a href="/">← 메인 페이지로 돌아가기</a>
+        </div>
+
+        <div class="stats-container">
+            <div class="stat-card total">
+                <div class="stat-number">{{ stats.total }}</div>
+                <div class="stat-label">전체 Jobs</div>
+            </div>
+            <div class="stat-card pending">
+                <div class="stat-number">{{ stats.pending }}</div>
+                <div class="stat-label">대기중</div>
+            </div>
+            <div class="stat-card applied">
+                <div class="stat-number">{{ stats.applied }}</div>
+                <div class="stat-label">지원완료</div>
+            </div>
+            <div class="stat-card interview">
+                <div class="stat-number">{{ stats.interview }}</div>
+                <div class="stat-label">인터뷰</div>
+            </div>
+            <div class="stat-card rejected">
+                <div class="stat-number">{{ stats.rejected }}</div>
+                <div class="stat-label">거절됨</div>
+            </div>
+            <div class="stat-card hidden">
+                <div class="stat-number">{{ stats.hidden }}</div>
+                <div class="stat-label">숨김</div>
+            </div>
+        </div>
+
+        <div class="controls">
+            <div class="control-row">
+                <div class="search-box">
+                    <input type="text" id="searchInput" placeholder="🔍 제목, 회사명, 위치로 검색...">
+                </div>
+                <div class="filter-buttons">
+                    <button class="filter-btn active" data-status="all">전체</button>
+                    <button class="filter-btn" data-status="pending">대기중</button>
+                    <button class="filter-btn" data-status="applied">지원완료</button>
+                    <button class="filter-btn" data-status="interview">인터뷰</button>
+                    <button class="filter-btn" data-status="rejected">거절됨</button>
+                    <button class="filter-btn" data-status="hidden">숨김</button>
+                </div>
+                <button class="refresh-btn" onclick="loadData()">🔄 새로고침</button>
+            </div>
+        </div>
+
+        <div class="table-container">
+            <div id="loading" class="loading">데이터를 불러오는 중...</div>
+            <table id="jobsTable" style="display: none;">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>제목</th>
+                        <th>회사</th>
+                        <th>위치</th>
+                        <th>게시일</th>
+                        <th>상태</th>
+                        <th>링크</th>
+                    </tr>
+                </thead>
+                <tbody id="tableBody">
+                </tbody>
+            </table>
+            <div id="noResults" class="no-results" style="display: none;">
+                검색 결과가 없습니다.
+            </div>
+        </div>
+
+        <div class="column-info">
+            <h3>📋 테이블 구조</h3>
+            <div class="column-list">
+                {% for column in columns %}
+                <div class="column-item">
+                    {{ column[1] }} ({{ column[2] }})
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let currentStatus = 'all';
+        let searchTimeout;
+
+        // 필터 버튼 이벤트
+        document.querySelectorAll('.filter-btn').forEach(btn => {
+            btn.addEventListener('click', function() {
+                document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+                this.classList.add('active');
+                currentStatus = this.dataset.status;
+                loadData();
+            });
+        });
+
+        // 검색 이벤트
+        document.getElementById('searchInput').addEventListener('input', function() {
+            clearTimeout(searchTimeout);
+            searchTimeout = setTimeout(() => {
+                loadData();
+            }, 500);
+        });
+
+        // 데이터 로드 함수
+        async function loadData() {
+            const searchQuery = document.getElementById('searchInput').value;
+            const loading = document.getElementById('loading');
+            const table = document.getElementById('jobsTable');
+            const noResults = document.getElementById('noResults');
+
+            loading.style.display = 'block';
+            table.style.display = 'none';
+            noResults.style.display = 'none';
+
+            try {
+                const response = await fetch(`/api/db_data?status=${currentStatus}&search=${encodeURIComponent(searchQuery)}`);
+                const jobs = await response.json();
+
+                const tbody = document.getElementById('tableBody');
+                tbody.innerHTML = '';
+
+                if (jobs.length === 0) {
+                    loading.style.display = 'none';
+                    noResults.style.display = 'block';
+                    return;
+                }
+
+                jobs.forEach(job => {
+                    const row = document.createElement('tr');
+
+                    let statusBadge = '';
+                    if (job.applied === 1) {
+                        statusBadge = '<span class="status-badge status-applied">지원완료</span>';
+                    } else if (job.rejected === 1) {
+                        statusBadge = '<span class="status-badge status-rejected">거절됨</span>';
+                    } else if (job.interview === 1) {
+                        statusBadge = '<span class="status-badge status-interview">인터뷰</span>';
+                    } else if (job.hidden === 1) {
+                        statusBadge = '<span class="status-badge status-hidden">숨김</span>';
+                    } else {
+                        statusBadge = '<span class="status-badge status-pending">대기중</span>';
+                    }
+
+                    row.innerHTML = `
+                        <td>${job.id}</td>
+                        <td><strong>${job.title}</strong></td>
+                        <td>${job.company}</td>
+                        <td>${job.location}</td>
+                        <td>${job.date}</td>
+                        <td>${statusBadge}</td>
+                        <td><a href="${job.job_url}" target="_blank" class="job-link">보기 →</a></td>
+                    `;
+                    tbody.appendChild(row);
+                });
+
+                loading.style.display = 'none';
+                table.style.display = 'table';
+            } catch (error) {
+                console.error('Error loading data:', error);
+                loading.innerHTML = '데이터를 불러오는 중 오류가 발생했습니다.';
+            }
+        }
+
+        // 페이지 로드 시 데이터 로드
+        window.addEventListener('DOMContentLoaded', loadData);
+    </script>
+</body>
+</html>

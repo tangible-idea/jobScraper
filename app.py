@@ -1,4 +1,4 @@
-from flask import Flask, render_template, jsonify
+from flask import Flask, render_template, jsonify, request
 import pandas as pd
 import sqlite3
 import json
@@ -44,6 +44,79 @@ def read_pdf(file_path):
 def home():
     jobs = read_jobs_from_db()
     return render_template('jobs.html', jobs=jobs)
+
+@app.route('/db_viewer')
+def db_viewer():
+    conn = sqlite3.connect(config["db_path"])
+    cursor = conn.cursor()
+
+    # Get statistics
+    cursor.execute("SELECT COUNT(*) FROM jobs")
+    total_jobs = cursor.fetchone()[0]
+
+    cursor.execute("SELECT COUNT(*) FROM jobs WHERE applied = 1")
+    applied_count = cursor.fetchone()[0]
+
+    cursor.execute("SELECT COUNT(*) FROM jobs WHERE rejected = 1")
+    rejected_count = cursor.fetchone()[0]
+
+    cursor.execute("SELECT COUNT(*) FROM jobs WHERE interview = 1")
+    interview_count = cursor.fetchone()[0]
+
+    cursor.execute("SELECT COUNT(*) FROM jobs WHERE hidden = 1")
+    hidden_count = cursor.fetchone()[0]
+
+    cursor.execute("SELECT COUNT(*) FROM jobs WHERE applied = 0 AND rejected = 0 AND interview = 0 AND hidden = 0")
+    pending_count = cursor.fetchone()[0]
+
+    # Get table schema
+    cursor.execute("PRAGMA table_info(jobs)")
+    columns = cursor.fetchall()
+
+    conn.close()
+
+    stats = {
+        'total': total_jobs,
+        'applied': applied_count,
+        'rejected': rejected_count,
+        'interview': interview_count,
+        'hidden': hidden_count,
+        'pending': pending_count
+    }
+
+    return render_template('db_viewer.html', stats=stats, columns=columns)
+
+@app.route('/api/db_data')
+def get_db_data():
+    conn = sqlite3.connect(config["db_path"])
+
+    # Get filter parameters
+    status = request.args.get('status', 'all')
+    search = request.args.get('search', '')
+
+    # Build query based on filters
+    query = "SELECT * FROM jobs WHERE 1=1"
+
+    if status == 'applied':
+        query += " AND applied = 1"
+    elif status == 'rejected':
+        query += " AND rejected = 1"
+    elif status == 'interview':
+        query += " AND interview = 1"
+    elif status == 'hidden':
+        query += " AND hidden = 1"
+    elif status == 'pending':
+        query += " AND applied = 0 AND rejected = 0 AND interview = 0 AND hidden = 0"
+
+    if search:
+        query += f" AND (title LIKE '%{search}%' OR company LIKE '%{search}%' OR location LIKE '%{search}%')"
+
+    query += " ORDER BY id DESC"
+
+    df = pd.read_sql_query(query, conn)
+    conn.close()
+
+    return jsonify(df.to_dict('records'))
 
 @app.route('/job/<int:job_id>')
 def job(job_id):

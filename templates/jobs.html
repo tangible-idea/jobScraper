@@ -129,6 +129,9 @@
             <div class="column">
                 <!-- Display the list of jobs -->
                 <h2>Jobs List</h2>
+                <div style="text-align: center; margin-bottom: 15px;">
+                    <a href="/db_viewer" style="background-color: #667eea; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; display: inline-block;">📊 데이터베이스 뷰어</a>
+                </div>
                 
                 {% for job in jobs %}
                 <a class="{% if job.rejected == 1 %}job-item job-item-rejected{% elif job.interview == 1 %}job-item job-item-interview{% elif job.applied == 1 %}job-item job-item-applied{% else %}job-item{% endif %}"  href="#" onclick="event.preventDefault(); showJobDetails('{{ job.id }}')" data-job-id="{{ job.id }}">
@@ -156,7 +159,7 @@
                 </div>
             </div>
         </div>
-        <script src="/static/job_actions.js"></script>
+        <script src="../static/job_actions.js"></script>
     </body>
     
 </html>
