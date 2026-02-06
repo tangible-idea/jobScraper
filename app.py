@@ -1,10 +1,10 @@
 from flask import Flask, render_template, jsonify, request
 import pandas as pd
-import sqlite3
 import json
 import openai
 from pdfminer.high_level import extract_text
 from flask_cors import CORS
+from supabase_helper import init_supabase
 
 def load_config(file_name):
     # Load the config file
@@ -15,6 +15,13 @@ config = load_config('config.json')
 app = Flask(__name__)
 CORS(app)
 app.config['TEMPLATES_AUTO_RELOAD'] = True
+
+# Initialize Supabase
+supabase = init_supabase(config)
+if supabase is None:
+    print("⚠️  Warning: Supabase is not configured. Please update config.json")
+else:
+    print("✅ Flask app connected to Supabase")
 
 def read_pdf(file_path):
     try:
@@ -47,76 +54,96 @@ def home():
 
 @app.route('/db_viewer')
 def db_viewer():
-    conn = sqlite3.connect(config["db_path"])
-    cursor = conn.cursor()
+    if supabase is None:
+        return "Supabase is not configured", 500
 
-    # Get statistics
-    cursor.execute("SELECT COUNT(*) FROM jobs")
-    total_jobs = cursor.fetchone()[0]
+    try:
+        # Get statistics from Supabase
+        total_jobs = supabase.client.table("jobs").select("id", count="exact").execute().count or 0
+        applied_count = supabase.client.table("jobs").select("id", count="exact").eq("applied", 1).execute().count or 0
+        rejected_count = supabase.client.table("jobs").select("id", count="exact").eq("rejected", 1).execute().count or 0
+        interview_count = supabase.client.table("jobs").select("id", count="exact").eq("interview", 1).execute().count or 0
+        hidden_count = supabase.client.table("jobs").select("id", count="exact").eq("hidden", 1).execute().count or 0
+        pending_count = supabase.client.table("jobs").select("id", count="exact").eq("applied", 0).eq("rejected", 0).eq("interview", 0).eq("hidden", 0).execute().count or 0
 
-    cursor.execute("SELECT COUNT(*) FROM jobs WHERE applied = 1")
-    applied_count = cursor.fetchone()[0]
+        # Mock columns for display (since we know the schema)
+        columns = [
+            (0, 'id', 'BIGINT'),
+            (1, 'job_id', 'TEXT'),
+            (2, 'title', 'TEXT'),
+            (3, 'company', 'TEXT'),
+            (4, 'location', 'TEXT'),
+            (5, 'date', 'TEXT'),
+            (6, 'job_url', 'TEXT'),
+            (7, 'job_description', 'TEXT'),
+            (8, 'applied', 'INTEGER'),
+            (9, 'hidden', 'INTEGER'),
+            (10, 'interview', 'INTEGER'),
+            (11, 'rejected', 'INTEGER'),
+            (12, 'date_loaded', 'TEXT'),
+        ]
 
-    cursor.execute("SELECT COUNT(*) FROM jobs WHERE rejected = 1")
-    rejected_count = cursor.fetchone()[0]
+        stats = {
+            'total': total_jobs,
+            'applied': applied_count,
+            'rejected': rejected_count,
+            'interview': interview_count,
+            'hidden': hidden_count,
+            'pending': pending_count
+        }
 
-    cursor.execute("SELECT COUNT(*) FROM jobs WHERE interview = 1")
-    interview_count = cursor.fetchone()[0]
-
-    cursor.execute("SELECT COUNT(*) FROM jobs WHERE hidden = 1")
-    hidden_count = cursor.fetchone()[0]
-
-    cursor.execute("SELECT COUNT(*) FROM jobs WHERE applied = 0 AND rejected = 0 AND interview = 0 AND hidden = 0")
-    pending_count = cursor.fetchone()[0]
-
-    # Get table schema
-    cursor.execute("PRAGMA table_info(jobs)")
-    columns = cursor.fetchall()
-
-    conn.close()
-
-    stats = {
-        'total': total_jobs,
-        'applied': applied_count,
-        'rejected': rejected_count,
-        'interview': interview_count,
-        'hidden': hidden_count,
-        'pending': pending_count
-    }
-
-    return render_template('db_viewer.html', stats=stats, columns=columns)
+        return render_template('db_viewer.html', stats=stats, columns=columns)
+    except Exception as e:
+        print(f"Error in db_viewer: {e}")
+        return f"Error: {e}", 500
 
 @app.route('/api/db_data')
 def get_db_data():
-    conn = sqlite3.connect(config["db_path"])
+    if supabase is None:
+        return jsonify({"error": "Supabase is not configured"}), 500
 
-    # Get filter parameters
-    status = request.args.get('status', 'all')
-    search = request.args.get('search', '')
+    try:
+        # Get filter parameters
+        status = request.args.get('status', 'all')
+        search = request.args.get('search', '')
 
-    # Build query based on filters
-    query = "SELECT * FROM jobs WHERE 1=1"
+        # Build Supabase query
+        query = supabase.client.table("jobs").select("*")
 
-    if status == 'applied':
-        query += " AND applied = 1"
-    elif status == 'rejected':
-        query += " AND rejected = 1"
-    elif status == 'interview':
-        query += " AND interview = 1"
-    elif status == 'hidden':
-        query += " AND hidden = 1"
-    elif status == 'pending':
-        query += " AND applied = 0 AND rejected = 0 AND interview = 0 AND hidden = 0"
+        # Apply status filters
+        if status == 'applied':
+            query = query.eq("applied", 1)
+        elif status == 'rejected':
+            query = query.eq("rejected", 1)
+        elif status == 'interview':
+            query = query.eq("interview", 1)
+        elif status == 'hidden':
+            query = query.eq("hidden", 1)
+        elif status == 'pending':
+            query = query.eq("applied", 0).eq("rejected", 0).eq("interview", 0).eq("hidden", 0)
 
-    if search:
-        query += f" AND (title LIKE '%{search}%' OR company LIKE '%{search}%' OR location LIKE '%{search}%')"
+        # Apply search filter (Supabase supports ilike for case-insensitive search)
+        if search:
+            # Note: Supabase doesn't support OR across multiple columns easily in the Python client
+            # We'll need to filter client-side or use multiple queries
+            response = query.order("id", desc=True).execute()
+            jobs = response.data
 
-    query += " ORDER BY id DESC"
+            # Filter on client side for search
+            if search:
+                search_lower = search.lower()
+                jobs = [job for job in jobs if
+                       search_lower in job.get('title', '').lower() or
+                       search_lower in job.get('company', '').lower() or
+                       search_lower in job.get('location', '').lower()]
+        else:
+            response = query.order("id", desc=True).execute()
+            jobs = response.data
 
-    df = pd.read_sql_query(query, conn)
-    conn.close()
-
-    return jsonify(df.to_dict('records'))
+        return jsonify(jobs)
+    except Exception as e:
+        print(f"Error in get_db_data: {e}")
+        return jsonify({"error": str(e)}), 500
 
 @app.route('/job/<int:job_id>')
 def job(job_id):
@@ -125,100 +152,104 @@ def job(job_id):
 
 @app.route('/get_all_jobs')
 def get_all_jobs():
-    conn = sqlite3.connect(config["db_path"])
-    query = "SELECT * FROM jobs"
-    df = pd.read_sql_query(query, conn)
-    df = df.sort_values(by='id', ascending=False)
-    df.reset_index(drop=True, inplace=True)
-    jobs = df.to_dict('records')
-    return jsonify(jobs)
+    if supabase is None:
+        return jsonify({"error": "Supabase is not configured"}), 500
+
+    try:
+        response = supabase.client.table("jobs").select("*").order("id", desc=True).execute()
+        return jsonify(response.data)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 @app.route('/job_details/<int:job_id>')
 def job_details(job_id):
-    conn = sqlite3.connect(config["db_path"])
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM jobs WHERE id = ?", (job_id,))
-    job_tuple = cursor.fetchone()
-    conn.close()
-    if job_tuple is not None:
-        # Get the column names from the cursor description
-        column_names = [column[0] for column in cursor.description]
-        # Create a dictionary mapping column names to row values
-        job = dict(zip(column_names, job_tuple))
-        return jsonify(job)
-    else:
-        return jsonify({"error": "Job not found"}), 404
+    if supabase is None:
+        return jsonify({"error": "Supabase is not configured"}), 500
+
+    try:
+        response = supabase.client.table("jobs").select("*").eq("id", job_id).execute()
+        if response.data:
+            return jsonify(response.data[0])
+        else:
+            return jsonify({"error": "Job not found"}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 @app.route('/hide_job/<int:job_id>', methods=['POST'])
 def hide_job(job_id):
-    conn = sqlite3.connect(config["db_path"])
-    cursor = conn.cursor()
-    cursor.execute("UPDATE jobs SET hidden = 1 WHERE id = ?", (job_id,))
-    conn.commit()
-    conn.close()
-    return jsonify({"success": "Job marked as hidden"}), 200
+    if supabase is None:
+        return jsonify({"error": "Supabase is not configured"}), 500
 
+    try:
+        supabase.client.table("jobs").update({"hidden": 1}).eq("id", job_id).execute()
+        return jsonify({"success": "Job marked as hidden"}), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 @app.route('/mark_applied/<int:job_id>', methods=['POST'])
 def mark_applied(job_id):
-    print("Applied clicked!")
-    conn = sqlite3.connect(config["db_path"])
-    cursor = conn.cursor()
-    query = "UPDATE jobs SET applied = 1 WHERE id = ?"
-    print(f'Executing query: {query} with job_id: {job_id}')  # Log the query
-    cursor.execute(query, (job_id,))
-    conn.commit()
-    conn.close()
-    return jsonify({"success": "Job marked as applied"}), 200
+    if supabase is None:
+        return jsonify({"error": "Supabase is not configured"}), 500
+
+    try:
+        print(f"Applied clicked! Job ID: {job_id}")
+        supabase.client.table("jobs").update({"applied": 1}).eq("id", job_id).execute()
+        return jsonify({"success": "Job marked as applied"}), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 @app.route('/mark_interview/<int:job_id>', methods=['POST'])
 def mark_interview(job_id):
-    print("Interview clicked!")
-    conn = sqlite3.connect(config["db_path"])
-    cursor = conn.cursor()
-    query = "UPDATE jobs SET interview = 1 WHERE id = ?"
-    print(f'Executing query: {query} with job_id: {job_id}')
-    cursor.execute(query, (job_id,))
-    conn.commit()
-    conn.close()
-    return jsonify({"success": "Job marked as interview"}), 200
+    if supabase is None:
+        return jsonify({"error": "Supabase is not configured"}), 500
+
+    try:
+        print(f"Interview clicked! Job ID: {job_id}")
+        supabase.client.table("jobs").update({"interview": 1}).eq("id", job_id).execute()
+        return jsonify({"success": "Job marked as interview"}), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 @app.route('/mark_rejected/<int:job_id>', methods=['POST'])
 def mark_rejected(job_id):
-    print("Rejected clicked!")
-    conn = sqlite3.connect(config["db_path"])
-    cursor = conn.cursor()
-    query = "UPDATE jobs SET rejected = 1 WHERE id = ?"
-    print(f'Executing query: {query} with job_id: {job_id}')
-    cursor.execute(query, (job_id,))
-    conn.commit()
-    conn.close()
-    return jsonify({"success": "Job marked as rejected"}), 200
+    if supabase is None:
+        return jsonify({"error": "Supabase is not configured"}), 500
+
+    try:
+        print(f"Rejected clicked! Job ID: {job_id}")
+        supabase.client.table("jobs").update({"rejected": 1}).eq("id", job_id).execute()
+        return jsonify({"success": "Job marked as rejected"}), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 @app.route('/get_cover_letter/<int:job_id>')
 def get_cover_letter(job_id):
-    conn = sqlite3.connect(config["db_path"])
-    cursor = conn.cursor()
-    cursor.execute("SELECT cover_letter FROM jobs WHERE id = ?", (job_id,))
-    cover_letter = cursor.fetchone()
-    conn.close()
-    if cover_letter is not None:
-        return jsonify({"cover_letter": cover_letter[0]})
-    else:
-        return jsonify({"error": "Cover letter not found"}), 404
+    if supabase is None:
+        return jsonify({"error": "Supabase is not configured"}), 500
+
+    try:
+        response = supabase.client.table("jobs").select("cover_letter").eq("id", job_id).execute()
+        if response.data:
+            return jsonify({"cover_letter": response.data[0].get('cover_letter')})
+        else:
+            return jsonify({"error": "Cover letter not found"}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 @app.route('/get_resume/<int:job_id>', methods=['POST'])
 def get_resume(job_id):
+    if supabase is None:
+        return jsonify({"error": "Supabase is not configured"}), 500
+
     print("Resume clicked!")
-    conn = sqlite3.connect(config["db_path"])
-    cursor = conn.cursor()
-    cursor.execute("SELECT job_description, title, company FROM jobs WHERE id = ?", (job_id,))
-    job_tuple = cursor.fetchone()
-    if job_tuple is not None:
-        # Get the column names from the cursor description
-        column_names = [column[0] for column in cursor.description]
-        # Create a dictionary mapping column names to row values
-        job = dict(zip(column_names, job_tuple))
+    try:
+        response = supabase.client.table("jobs").select("job_description, title, company").eq("id", job_id).execute()
+        if not response.data:
+            return jsonify({"error": "Job not found"}), 404
+        job = response.data[0]
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
     resume = read_pdf(config["resume_path"])
 
     # Check if OpenAI API key is empty
@@ -250,18 +281,20 @@ def get_resume(job_id):
         print(f"Error connecting to OpenAI: {e}")
         return jsonify({"error": f"Error connecting to OpenAI: {e}"}), 500
 
-    query = "UPDATE jobs SET resume = ? WHERE id = ?"
-    print(f'Executing query: {query} with job_id: {job_id} and resume: {response}')
-    cursor.execute(query, (response, job_id))
-    conn.commit()
-    conn.close()
-    return jsonify({"resume": response}), 200
+    try:
+        print(f'Updating job {job_id} with generated resume')
+        supabase.client.table("jobs").update({"resume": response}).eq("id", job_id).execute()
+        return jsonify({"resume": response}), 200
+    except Exception as e:
+        print(f"Error updating Supabase: {e}")
+        return jsonify({"error": str(e)}), 500
 
 @app.route('/get_CoverLetter/<int:job_id>', methods=['POST'])
 def get_CoverLetter(job_id):
+    if supabase is None:
+        return jsonify({"error": "Supabase is not configured"}), 500
+
     print("CoverLetter clicked!")
-    conn = sqlite3.connect(config["db_path"])
-    cursor = conn.cursor()
 
     def get_chat_gpt(prompt):
         try:
@@ -276,11 +309,13 @@ def get_CoverLetter(job_id):
             print(f"Error connecting to OpenAI: {e}")
             return None
 
-    cursor.execute("SELECT job_description, title, company FROM jobs WHERE id = ?", (job_id,))
-    job_tuple = cursor.fetchone()
-    if job_tuple is not None:
-        column_names = [column[0] for column in cursor.description]
-        job = dict(zip(column_names, job_tuple))
+    try:
+        response = supabase.client.table("jobs").select("job_description, title, company").eq("id", job_id).execute()
+        if not response.data:
+            return jsonify({"error": "Job not found"}), 404
+        job = response.data[0]
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
     
     resume = read_pdf(config["resume_path"])
 
@@ -310,42 +345,36 @@ def get_CoverLetter(job_id):
         if response is None:
             return jsonify({"error": "Failed to get a response from OpenAI."}), 500
 
-    query = "UPDATE jobs SET cover_letter = ? WHERE id = ?"
-    print(f'Executing query: {query} with job_id: {job_id} and cover letter: {response}')
-    cursor.execute(query, (response, job_id))
-    conn.commit()
-    conn.close()
-    return jsonify({"cover_letter": response}), 200
+    try:
+        print(f'Updating job {job_id} with generated cover letter')
+        supabase.client.table("jobs").update({"cover_letter": response}).eq("id", job_id).execute()
+        return jsonify({"cover_letter": response}), 200
+    except Exception as e:
+        print(f"Error updating Supabase: {e}")
+        return jsonify({"error": str(e)}), 500
 
 def read_jobs_from_db():
-    conn = sqlite3.connect(config["db_path"])
-    query = "SELECT * FROM jobs WHERE hidden = 0"
-    df = pd.read_sql_query(query, conn)
-    df = df.sort_values(by='id', ascending=False)
-    # df.reset_index(drop=True, inplace=True)
-    return df.to_dict('records')
+    if supabase is None:
+        return []
 
-def verify_db_schema():
-    conn = sqlite3.connect(config["db_path"])
-    cursor = conn.cursor()
+    try:
+        response = supabase.client.table("jobs").select("*").eq("hidden", 0).order("id", desc=True).execute()
+        return response.data
+    except Exception as e:
+        print(f"Error reading jobs from Supabase: {e}")
+        return []
 
-    # Get the table information
-    cursor.execute("PRAGMA table_info(jobs)")
-    table_info = cursor.fetchall()
-
-    # Check if the "cover_letter" column exists
-    if "cover_letter" not in [column[1] for column in table_info]:
-        # If it doesn't exist, add it
-        cursor.execute("ALTER TABLE jobs ADD COLUMN cover_letter TEXT")
-        print("Added cover_letter column to jobs table")
-
-    if "resume" not in [column[1] for column in table_info]:
-        # If it doesn't exist, add it
-        cursor.execute("ALTER TABLE jobs ADD COLUMN resume TEXT")
-        print("Added resume column to jobs table")
-
-    conn.close()
+def verify_supabase_connection():
+    """Verify Supabase connection on app startup"""
+    if supabase is None:
+        print("⚠️  WARNING: Supabase is not configured!")
+        print("   Please update config.json with your Supabase credentials")
+        print("   See SUPABASE_SETUP.md for instructions")
+        return False
+    else:
+        print("✅ Supabase connection verified")
+        return True
 
 if __name__ == "__main__":
-    verify_db_schema()  # Verify the DB schema before running the app
+    verify_supabase_connection()
     app.run(debug=True, port=5001)

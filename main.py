@@ -11,6 +11,7 @@ import pandas as pd
 from urllib.parse import quote
 from langdetect import detect
 from langdetect.lang_detect_exception import LangDetectException
+from supabase_helper import init_supabase
 
 
 def load_config(file_name):
@@ -56,6 +57,7 @@ def transform(soup):
         date = date_tag['datetime'] if date_tag else date_tag_new['datetime'] if date_tag_new else ''
         job_description = ''
         job = {
+            'job_id': job_posting_id,
             'title': title,
             'company': company.text.strip().replace('\n', ' ') if company else '',
             'location': location.text.strip() if location else '',
@@ -218,12 +220,17 @@ def table_exists(conn, table_name):
     return False
 
 def job_exists(df, job):
-    # Check if the job already exists in the dataframe
+    # Check if the job already exists in the dataframe by job_id
     if df.empty:
         return False
-    #return ((df['title'] == job['title']) & (df['company'] == job['company']) & (df['date'] == job['date'])).any()
-    #The job exists if there's already a job in the database that has the same URL
-    return ((df['job_url'] == job['job_url']).any() | (((df['title'] == job['title']) & (df['company'] == job['company']) & (df['date'] == job['date'])).any()))
+    # Primary check: job_id (most reliable)
+    if 'job_id' in df.columns and 'job_id' in job:
+        return (df['job_id'] == job['job_id']).any()
+    # Fallback: job_url check for backwards compatibility
+    if 'job_url' in df.columns and 'job_url' in job:
+        return (df['job_url'] == job['job_url']).any()
+    # Final fallback: title + company + date
+    return ((df['title'] == job['title']) & (df['company'] == job['company']) & (df['date'] == job['date'])).any()
 
 def get_jobcards(config):
     #Function to get the job cards from the search results page
@@ -269,12 +276,17 @@ def main(config_file):
     config = load_config(config_file)
     jobs_tablename = config['jobs_tablename'] # name of the table to store the "approved" jobs
     filtered_jobs_tablename = config['filtered_jobs_tablename'] # name of the table to store the jobs that have been filtered out based on description keywords (so that in future they are not scraped again)
+
+    # Initialize Supabase connection
+    supabase = init_supabase(config)
+
+    if supabase is None:
+        print("❌ Supabase가 활성화되지 않았습니다. config.json에서 Supabase를 설정해주세요.")
+        return
+
     #Scrape search results page and get job cards. This step might take a while based on the number of pages and search queries.
     all_jobs = get_jobcards(config)
-    conn = create_connection(config)
-    #filtering out jobs that are already in the database
-    all_jobs = find_new_jobs(all_jobs, conn, config)
-    print ("Total new jobs found after comparing to the database: ", len(all_jobs))
+    print ("Total job cards found: ", len(all_jobs))
 
     if len(all_jobs) > 0:
 
@@ -302,23 +314,20 @@ def main(config_file):
         df['date_loaded'] = datetime.now()
         df_filtered['date_loaded'] = datetime.now()
         df['date_loaded'] = df['date_loaded'].astype(str)
-        df_filtered['date_loaded'] = df_filtered['date_loaded'].astype(str)        
-        
-        if conn is not None:
-            #Update or Create the database table for the job list
-            if table_exists(conn, jobs_tablename):
-                update_table(conn, df, jobs_tablename)
-            else:
-                create_table(conn, df, jobs_tablename)
-                
-            #Update or Create the database table for the filtered out jobs
-            if table_exists(conn, filtered_jobs_tablename):
-                update_table(conn, df_filtered, filtered_jobs_tablename)
-            else:
-                create_table(conn, df_filtered, filtered_jobs_tablename)
-        else:
-            print("Error! cannot create the database connection.")
-        
+        df_filtered['date_loaded'] = df_filtered['date_loaded'].astype(str)
+
+        # Save to Supabase only
+        print("\n☁️  Supabase에 저장 중...")
+        # Sync jobs to Supabase
+        if len(df) > 0:
+            jobs_inserted = supabase.sync_from_dataframe(df, jobs_tablename)
+            print(f"✅ {jobs_inserted}개의 Job이 Supabase에 추가되었습니다 (테이블: {jobs_tablename})")
+
+        # Sync filtered jobs to Supabase
+        if len(df_filtered) > 0:
+            filtered_inserted = supabase.sync_from_dataframe(df_filtered, filtered_jobs_tablename)
+            print(f"✅ {filtered_inserted}개의 필터된 Job이 Supabase에 추가되었습니다 (테이블: {filtered_jobs_tablename})")
+
         df.to_csv('linkedin_jobs.csv', index=False, encoding='utf-8')
         df_filtered.to_csv('linkedin_jobs_filtered.csv', index=False, encoding='utf-8')
     else:
